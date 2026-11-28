@@ -40,6 +40,30 @@ jobs:
           distribution: temurin
           cache: gradle
 
+      # নতুন master-এ debug APK-ও release key দিয়ে সাইন হয় (app/build.gradle.kts → signingConfigs "release").
+      # তাই local.properties ও keystore লাগে। মান আসে আপনার repo secrets থেকে (লগে ছাপা হয় না)।
+      - name: Prepare signing (keystore + local.properties)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -e
+          for v in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then echo "::error::Secret $v is empty or missing"; exit 1; fi
+          done
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          test -s "$RUNNER_TEMP/release.keystore" || { echo "::error::Keystore decode failed (check KEYSTORE_BASE64)"; exit 1; }
+          {
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.keystore"
+            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "KEY_ALIAS=$KEY_ALIAS"
+            echo "KEY_PASSWORD=$KEY_PASSWORD"
+          } > local.properties
+          echo "signing files ready (values hidden)"
+
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
