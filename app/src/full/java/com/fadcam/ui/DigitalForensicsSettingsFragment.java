@@ -67,7 +67,69 @@ public class DigitalForensicsSettingsFragment extends Fragment {
         this.rootView = view;
         bindCurrentValues();
         wireListeners(view);
+        mountAssetBanner();
     }
+
+    /**
+     * Shows the notice for the components Digital Forensics uses: the detection models (for
+     * evidence frames) and ffmpeg (for reading video metadata).
+     *
+     * <p>The screen already had a banner, but it reports the Motion Lab feature toggle — a
+     * different thing entirely. Without this one a user could enable forensics on a device
+     * with no models installed and get no evidence frames and no explanation.
+     */
+    private void mountAssetBanner() {
+        View root = getView();
+        if (root == null) {
+            return;
+        }
+        android.widget.LinearLayout host = root.findViewById(R.id.forensics_settings_asset_banner);
+        if (host == null) {
+            return;
+        }
+        host.removeAllViews();
+
+        // One notice, not one per component.
+        //
+        // Two stacked docks said the same thing twice and read as a wall of nagging. Forensics
+        // has exactly one hard dependency — the models, without which no evidence frame can be
+        // analysed. ffmpeg only adds video metadata to frames that already exist, which is a
+        // detail rather than a blocker, so it is not advertised here at all: the user meets it
+        // in Records, where it actually changes what the screen can do.
+        android.view.View banner = com.fadcam.ui.AssetBanner.create(
+                requireContext(), com.fadcam.assets.Asset.MODELS,
+                getString(R.string.assets_reason_forensics), a -> mountAssetBanner());
+        if (banner.getVisibility() != View.GONE) {
+            host.addView(banner);
+        }
+        banner.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
+                host.setVisibility(v.getVisibility() == View.VISIBLE
+                        ? View.VISIBLE : View.GONE));
+        host.setVisibility(banner.getVisibility() == View.VISIBLE
+                ? View.VISIBLE : View.GONE);
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        com.fadcam.assets.AssetEvents.register(assetListener);
+        mountAssetBanner();
+    }
+
+    @Override
+    public void onStop() {
+        com.fadcam.assets.AssetEvents.unregister(assetListener);
+        super.onStop();
+    }
+
+    /** Re-reads the notices whenever any component changes. */
+    private final com.fadcam.assets.AssetEvents.Listener assetListener =
+            new com.fadcam.assets.AssetEvents.Listener() {
+        @Override
+        public void onAssetChanged(@androidx.annotation.NonNull com.fadcam.assets.Asset a) {
+            mountAssetBanner();
+        }
+    };
 
     @Override
     public void onResume() {

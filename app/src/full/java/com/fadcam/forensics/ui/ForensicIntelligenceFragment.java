@@ -50,15 +50,57 @@ public class ForensicIntelligenceFragment extends com.fadcam.ui.BaseFragment {
         if (host == null) {
             return;
         }
+        // Reuse rather than recreate: a new banner restarts its percentage at -1, which
+        // flashed 0% on every state change while a download was running.
+        if (host.getChildCount() > 0 && host.getChildAt(0) instanceof com.fadcam.ui.AssetBanner) {
+            com.fadcam.ui.AssetBanner existing =
+                    (com.fadcam.ui.AssetBanner) host.getChildAt(0);
+            existing.refresh();
+            host.setVisibility(existing.getVisibility() == View.VISIBLE
+                    ? View.VISIBLE : View.GONE);
+            return;
+        }
         host.removeAllViews();
         host.setVisibility(View.GONE);
         android.view.View banner = com.fadcam.ui.AssetBanner.create(
-                requireContext(), com.fadcam.assets.Asset.MODELS, a -> bindAssetBanner(view));
+                requireContext(), com.fadcam.assets.Asset.MODELS,
+                getString(R.string.assets_reason_forensics),
+                a -> bindAssetBanner(view));
         if (banner.getVisibility() != View.GONE) {
             host.addView(banner);
-            host.setVisibility(View.VISIBLE);
+        }
+        banner.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
+                host.setVisibility(v.getVisibility() == View.VISIBLE
+                        ? View.VISIBLE : View.GONE));
+        host.setVisibility(banner.getVisibility() == View.VISIBLE
+                ? View.VISIBLE : View.GONE);
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        com.fadcam.assets.AssetEvents.register(assetListener);
+        if (getView() != null) {
+            bindAssetBanner(getView());
         }
     }
+
+    @Override
+    public void onStop() {
+        com.fadcam.assets.AssetEvents.unregister(assetListener);
+        super.onStop();
+    }
+
+    /** Re-reads the notice whenever any component changes. */
+    private final com.fadcam.assets.AssetEvents.Listener assetListener =
+            new com.fadcam.assets.AssetEvents.Listener() {
+        @Override
+        public void onAssetChanged(@androidx.annotation.NonNull com.fadcam.assets.Asset a) {
+            if (isAdded() && getView() != null) {
+                bindAssetBanner(getView());
+            }
+        }
+    };
 
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {

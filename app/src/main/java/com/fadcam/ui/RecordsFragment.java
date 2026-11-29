@@ -1222,11 +1222,87 @@ public class RecordsFragment extends BaseFragment implements
         if (invalidationCoordinator != null) {
             invalidationCoordinator.start();
         }
+        // Subscribe to asset changes. Records mounts its notice once in onViewCreated, so
+        // without this an engine installed while the user was in Settings never reached this
+        // tab: the notice stayed until the fragment was recreated.
+        //
+        // Reflective because this fragment is shared with Lite, which does not compile
+        // com.fadcam.assets at all — a direct reference is a compilation error there, not just
+        // a runtime one. Proxy is a java.lang.reflect type, so it survives both flavors.
+        registerAssetListener();
+    }
+
+    /** The AssetEvents.Listener proxy, or null in Lite. */
+    @Nullable
+    private Object assetListenerProxy;
+
+    /**
+     * Registers a listener that re-mounts the notice, via a dynamic proxy.
+     *
+     * <p>A proxy rather than a lambda: the listener interface is Full-only, so the class cannot
+     * be named in this file at all. The proxy is created against the interface by reflection
+     * and dispatches onAssetChanged back to {@link #mountAssetBanner}.
+     */
+    private void registerAssetListener() {
+        try {
+            Class<?> events = Class.forName("com.fadcam.assets.AssetEvents");
+            Class<?> listenerClass = Class.forName("com.fadcam.assets.AssetEvents$Listener");
+            assetListenerProxy = java.lang.reflect.Proxy.newProxyInstance(
+                    listenerClass.getClassLoader(),
+                    new Class<?>[]{listenerClass},
+                    (proxy, method, args) -> {
+                        String name = method.getName();
+                        if ("onAssetChanged".equals(name)) {
+                            if (getView() != null) {
+                                mountAssetBanner(getView());
+                            }
+                            return null;
+                        }
+                        // The proxy also receives the methods of java.lang.Object, and
+                        // AssetEvents stores listeners in a CopyOnWriteArrayList, which calls
+                        // equals() and indexOf(). Returning null there threw inside
+                        // addIfAbsent and the listener was never added — the registration
+                        // failed silently, which is why the notice still did not update.
+                        switch (name) {
+                            case "equals":
+                                return proxy == args[0];
+                            case "hashCode":
+                                return System.identityHashCode(proxy);
+                            case "toString":
+                                return "RecordsFragment:assetListener";
+                            default:
+                                // onAssetProgress and any future optional method.
+                                return null;
+                        }
+                    });
+            events.getMethod("register", listenerClass).invoke(null, assetListenerProxy);
+        } catch (ClassNotFoundException e) {
+            // Lite: no asset UI, nothing to listen to.
+            assetListenerProxy = null;
+        } catch (Exception e) {
+            FLog.w(TAG, "could not register asset listener", e);
+            assetListenerProxy = null;
+        }
+    }
+
+    private void unregisterAssetListener() {
+        if (assetListenerProxy == null) {
+            return;
+        }
+        try {
+            Class<?> events = Class.forName("com.fadcam.assets.AssetEvents");
+            Class<?> listenerClass = Class.forName("com.fadcam.assets.AssetEvents$Listener");
+            events.getMethod("unregister", listenerClass).invoke(null, assetListenerProxy);
+        } catch (Exception e) {
+            FLog.w(TAG, "could not unregister asset listener", e);
+        }
+        assetListenerProxy = null;
     }
 
     // *** Unregister in onStop ***
     @Override
     public void onStop() {
+        unregisterAssetListener();
         super.onStop();
         if (progressHandler != null) {
             if (deferredRecordsWarmupRunnable != null) {
@@ -2083,19 +2159,47 @@ public class RecordsFragment extends BaseFragment implements
         if (host == null) {
             return;
         }
+        // Reuse the existing banner instead of recreating it. A fresh view starts at -1
+        // percent, so a download in flight briefly rendered 0% again on every refresh.
+        if (host.getChildCount() > 0) {
+            try {
+                android.view.View existing = host.getChildAt(0);
+                existing.getClass().getMethod("refresh").invoke(existing);
+                host.setVisibility(existing.getVisibility() == android.view.View.VISIBLE
+                        ? android.view.View.VISIBLE : android.view.View.GONE);
+                return;
+            } catch (Exception ignored) {
+                // Fall through and rebuild once if the cached view cannot refresh.
+            }
+        }
         host.removeAllViews();
         host.setVisibility(android.view.View.GONE);
         try {
             Class<?> banner = Class.forName("com.fadcam.ui.AssetBanner");
             Class<?> assetClass = Class.forName("com.fadcam.assets.Asset");
             Object ffmpeg = Enum.valueOf((Class) assetClass, "FFMPEG");
+            String reason = getString(R.string.assets_reason_records);
+            // Records is the one surface where the engine is optional: playback, recording and
+            // deletion all work without ffmpeg. Only duration probing, merging and batch export
+            // need it, so the notice can be hidden per version.
+            Object dismissal = Enum.valueOf(
+                    (Class) Class.forName("com.fadcam.ui.AssetBanner$Dismissal"),
+                    "REMEMBER_PER_VERSION");
             android.view.View v = (android.view.View) banner
                     .getMethod("create", android.content.Context.class, assetClass,
+                            String.class,
+                            Class.forName("com.fadcam.ui.AssetBanner$Dismissal"),
                             Class.forName("com.fadcam.ui.AssetBanner$OnDownloadRequested"))
-                    .invoke(null, requireContext(), ffmpeg, null);
-            if (v != null && v.getVisibility() != android.view.View.GONE) {
+                    .invoke(null, requireContext(), ffmpeg, reason, dismissal, null);
+            if (v != null) {
                 host.addView(v);
-                host.setVisibility(android.view.View.VISIBLE);
+                host.setVisibility(v.getVisibility() == android.view.View.VISIBLE
+                        ? android.view.View.VISIBLE : android.view.View.GONE);
+                // The banner hides itself once ffmpeg arrives; keep the host in step or an
+                // empty gap stays in the header.
+                v.addOnLayoutChangeListener((vv, l, t, r, b, ol, ot, or, ob) ->
+                        host.setVisibility(vv.getVisibility() == android.view.View.VISIBLE
+                                ? android.view.View.VISIBLE : android.view.View.GONE));
             }
         } catch (ClassNotFoundException e) {
             // Lite: no asset UI compiled in. Nothing to show.
