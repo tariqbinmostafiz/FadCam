@@ -16,6 +16,17 @@ jobs:
 
       # settings.gradle.kts এই patched Media3 ফোল্ডার /tmp/media3-patched থেকে নেয়।
       # এটা না থাকলে muxer প্যাচ ছাড়া বিল্ড হবে বা ফেইল করবে।
+      # ---- দ্রুত পরীক্ষা (সেকেন্ডে): ভুল থাকলে লম্বা Gradle বিল্ডের আগেই ফেইল করে ----
+      # ১) কোড/XML-এর প্রতিটি R.id / R.string / @drawable ... রেফারেন্সের সংজ্ঞা আছে কিনা
+      - name: Check resource references (fast fail)
+        run: python3 scripts/check_refs.py --baseline scripts/refs_baseline.txt
+
+      # ২) সব Java ফাইলের সিনট্যাক্স (javac parse-only)
+      - name: Check Java syntax (fast fail)
+        run: |
+          javac -proc:none -XDshould-stop.ifError=PARSE -XDshould-stop.ifNoError=PARSE \
+            -d /tmp/syntax-check $(find app/src -path '*/androidTest' -prune -o -path '*/test' -prune -o -name '*.java' -print)
+
       - name: Clone patched Media3 (required)
         run: |
           git clone --depth 1 https://github.com/anonfaded/media3-patched.git /tmp/media3-patched
