@@ -3145,7 +3145,7 @@ Recommandé : 192000 bps, 48000 Hz pour la plupart des utilisateurs.</string>
 
     <string name="remote_security_logout_all_desc">Révoquer toutes les sessions distantes actives</string>
 
-    <string name="remote_security_password_required">Le mot de passe doit comporter de 4 à 32 caractères</string>
+    <string name="remote_security_password_required">Le mot de passe doit comporter de 8 à 32 caractères</string>
 
     <string name="remote_security_password_set">Mot de passe mis à jour avec succès</string>
 
